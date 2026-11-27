@@ -1,0 +1,23 @@
+# SYNTHETIC DEVICES ONLY. These limits are NOT hardware commissioning values.
+motor:
+  backend: mock
+imu:
+  prosthetic_thigh:
+    backend: mock
+    sensor_to_thigh: [1, 0, 0, 0] # w,x,y,z; rotate sensor vectors into thigh frame
+  healthy_thigh:
+    backend: mock
+    sensor_to_thigh: [1, 0, 0, 0]
+contact:
+  backend: "null"
+safety:
+  min_position: -0.5
+  max_position: 0.5
+  max_velocity: 1.0
+  max_current: 0.5
+  max_torque: 1.0
+  max_temperature_k: 333.15
+  telemetry_max_age_s: 0.1
+  command_timeout_s: 0.25
+  require_imus: true
+  require_current: true

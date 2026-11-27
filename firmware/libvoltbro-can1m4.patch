@@ -1,0 +1,13 @@
+diff --git a/voltbro/config/base_config.h b/voltbro/config/base_config.h
+index 749d221..e23935b 100644
+--- a/voltbro/config/base_config.h
++++ b/voltbro/config/base_config.h
+@@ -6,7 +6,7 @@
+ #define VOLTBRO_BASE_CONFIG_TYPE_ID UINT32_C(0x01234567)
+ #define VOLTBRO_DEFAULT_SERIAL_BAUD UINT32_C(115200)
+ #define VOLTBRO_DEFAULT_CAN_NOMINAL_BAUD 4U
+-#define VOLTBRO_DEFAULT_CAN_DATA_BAUD 3U
++#define VOLTBRO_DEFAULT_CAN_DATA_BAUD 2U
+ 
+ /* Stable EEPROM prefix shared by C bootloaders and C++ applications. */
+ typedef struct __attribute__((packed)) BaseConfigData {

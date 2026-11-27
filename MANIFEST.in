@@ -1,0 +1,9 @@
+recursive-include configs *.yaml
+recursive-include docs *.md *.json
+recursive-include deploy *.sh *.txt *.service *.py *.md *.patch
+include deploy/upstream/LICENSE.RUKA3
+recursive-include examples *.py *.md
+recursive-include tools *.py
+recursive-include .github/workflows *.yml
+recursive-include tests/fixtures *.json
+recursive-include firmware *.md *.json *.patch

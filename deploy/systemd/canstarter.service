@@ -1,0 +1,14 @@
+[Unit]
+Description=Noga motor CAN on can0 (1M/4M); can1 disabled
+Requires=sys-subsystem-net-devices-can0.device
+After=network.target sys-subsystem-net-devices-can0.device
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/sbin/ip link set dev can1 down
+ExecStart=/usr/bin/python3 /opt/noga/can_profile.py --profile 1m4 --interfaces can0 --apply
+RemainAfterExit=yes
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

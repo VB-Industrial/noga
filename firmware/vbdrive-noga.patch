@@ -1,0 +1,68 @@
+diff --git a/App/app.cpp b/App/app.cpp
+index 994b031..80ef31e 100755
+--- a/App/app.cpp
++++ b/App/app.cpp
+@@ -273,7 +273,7 @@ void app() {
+     setup_cordic();
+     create_motor(config_data.app);
+     apply_calibration();
+-    app_manager.request_startup_enable();
++    (void)app_manager.set_motor_enabled(false); // Noga: require explicit enable.
+     motor->set_foc_point(FOCTarget{0});
+ 
+     // Warm up
+diff --git a/App/communications/cyphal/setup.hpp b/App/communications/cyphal/setup.hpp
+index 3a2d5cf..6ca6f99 100644
+--- a/App/communications/cyphal/setup.hpp
++++ b/App/communications/cyphal/setup.hpp
+@@ -73,12 +73,12 @@ void configure_fdcan(FDCAN_HandleTypeDef* hfdcan) {
+     hfdcan->Init.AutoRetransmission = ENABLE;
+     hfdcan->Init.TransmitPause = DISABLE;
+     hfdcan->Init.ProtocolException = DISABLE;
+-    hfdcan->Init.NominalSyncJumpWidth = 24;
+-    hfdcan->Init.NominalTimeSeg1 = 55;
+-    hfdcan->Init.NominalTimeSeg2 = 24;
+-    hfdcan->Init.DataSyncJumpWidth = 4;
+-    hfdcan->Init.DataTimeSeg1 = 5;
+-    hfdcan->Init.DataTimeSeg2 = 4;
++    hfdcan->Init.NominalSyncJumpWidth = 2;
++    hfdcan->Init.NominalTimeSeg1 = 59;
++    hfdcan->Init.NominalTimeSeg2 = 20;
++    hfdcan->Init.DataSyncJumpWidth = 2;
++    hfdcan->Init.DataTimeSeg1 = 7;
++    hfdcan->Init.DataTimeSeg2 = 2;
+     hfdcan->Init.StdFiltersNbr = 0;
+     hfdcan->Init.ExtFiltersNbr = 4;
+     hfdcan->Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
+diff --git a/App/state_manager/state_manager.cpp b/App/state_manager/state_manager.cpp
+index 0a3aa7d..00a3c67 100644
+--- a/App/state_manager/state_manager.cpp
++++ b/App/state_manager/state_manager.cpp
+@@ -65,6 +65,14 @@ void DriveStateController::persist_pending_config() {
+ 
+ void DriveStateController::init() {
+     if (!configs.load()) Error_Handler();
++    // Noga stand uses the same 1M/4M transport in the application and VBBoot.
++    auto& base = get_config().base;
++    if (base.fdcan_nominal_baud != VOLTBRO_DEFAULT_CAN_NOMINAL_BAUD ||
++        base.fdcan_data_baud != VOLTBRO_DEFAULT_CAN_DATA_BAUD) {
++        base.fdcan_nominal_baud = VOLTBRO_DEFAULT_CAN_NOMINAL_BAUD;
++        base.fdcan_data_baud = VOLTBRO_DEFAULT_CAN_DATA_BAUD;
++        configs.mark_changed();
++    }
+     // Load communication settings before the first application response or RX DMA.
+     if (huart2.Init.BaudRate != get_config().base.serial_baud) {
+         serial_wait_for_uart();
+diff --git a/README.md b/README.md
+index 33294cc..fb03d4c 100644
+--- a/README.md
++++ b/README.md
+@@ -33,7 +33,7 @@ ## Configuration and Control Registers (Serial and Cyphal)
+ | `i_lpf` | Current low-pass filter coefficient | Float | `0.0925` |
+ | `ang_enc` | Angle encoder type enum, 0 rotor, 1 shaft | Integer | `0` (rotor) |
+ | `node_id` | Cyphal/CAN node ID | Integer | `0` (unset) |
+-| `data_baud` | FDCAN data baud rate enum (see below) | Enum | `3` (8 MHz) |
++| `data_baud` | FDCAN data baud rate enum (see below) | Enum | `2` (4 MHz) |
+ | `nominal_baud` | FDCAN nominal baud rate enum (see below) | Enum | `4` (1 MHz) |
+ | `serial_baud` | Serial baud rate, applied after reboot | natural32 | `115200` |
+ | `max_temp` | Stator trip temperature, K | Float | `363.15` |

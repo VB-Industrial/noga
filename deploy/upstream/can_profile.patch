@@ -1,0 +1,31 @@
+--- RUKA3/tools/can_profile.py
++++ noga/deploy/upstream/can_profile.py
+@@ -7,6 +7,8 @@
+ import subprocess
+ 
+ CLOCK = 40_000_000
++# Linux caps tx_queue_len at S16_MAX; reference Ubuntu 24.04 allowed 65535.
++TX_QUEUE_LEN = 32767
+ PROFILES = {
+     "1m4": {"nominal": (25, 14, 15, 10, 1), "data": (25, 3, 4, 2, 2)},
+     "1m8": {"nominal": (25, 14, 15, 10, 5), "data": (25, 1, 1, 2, 1)},
+@@ -35,7 +37,7 @@
+         ["ip", "link", "set", "dev", interface, "type", "can", *timing,
+          "fd", "on", "fd-non-iso", "off", "loopback", "off", "listen-only", "off",
+          "berr-reporting", "on", "restart-ms", "1000"],
+-        ["ip", "link", "set", "dev", interface, "txqueuelen", "65535"],
++        ["ip", "link", "set", "dev", interface, "txqueuelen", str(TX_QUEUE_LEN)],
+         ["ip", "link", "set", "dev", interface, "up"],
+     ]
+     return result
+@@ -72,8 +74,8 @@
+     modes = set(data["ctrlmode"])
+     if not {"FD", "BERR-REPORTING"} <= modes or modes & {"FD-NON-ISO", "LOOPBACK", "LISTEN-ONLY"}:
+         raise ValueError("Expected normal ISO CAN-FD with error reporting")
+-    if data["restart_ms"] != 1000 or link["txqlen"] != 65535:
+-        raise ValueError("Expected restart-ms=1000 and txqueuelen=65535")
++    if data["restart_ms"] != 1000 or link["txqlen"] != TX_QUEUE_LEN:
++        raise ValueError(f"Expected restart-ms=1000 and txqueuelen={TX_QUEUE_LEN}")
+     for name, key in (("nominal", "bittiming"), ("data", "data_bittiming")):
+         actual = data[key]
+         for field, value in phase_values(PROFILES[profile][name]).items():

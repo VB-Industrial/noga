@@ -1,0 +1,142 @@
+{
+  "review_date": "2026-11-26",
+  "dependencies": [
+    {
+      "name": "VBDrive",
+      "url": "https://github.com/VBCores/VBDrive.git",
+      "sha": "a7cff73ed7a824d114a966d15961b1a0be0bfed0",
+      "install": false,
+      "files": {
+        "App/communications/cyphal/interface.hpp": "bd0dcc1263773469f18790a48b54184a62f3ace5aa91ecb1709d932aed2cc0d4",
+        "App/config/config.hpp": "ae6e4c0d3f0d8c7b2faf4456e2b6d49b783f9dcff5c1616671759056dff0a0e4",
+        "App/state_manager/state_manager.cpp": "57a8b810c3c9b440a8ba6e856723575bcc2bfc3be5b843be510119c1a014fb7e",
+        "App/app.cpp": "3af9308137b73418611b5bd19154b5d57e3cb2243643233da5c824eacea0b0e4"
+      }
+    },
+    {
+      "name": "VBBoot",
+      "url": "https://github.com/VBCores/VBBoot.git",
+      "sha": "cff25d8edd2e8473076ccd912873c0a4eefe6b97",
+      "install": true,
+      "files": {
+        "tools/flash_bootloader_socketcan.py": "080ac1fa341446174b9f8c4ed5ed585a7c43f9b1898a10103dff54e51f88ffde"
+      }
+    },
+    {
+      "name": "cyphal-types",
+      "url": "https://github.com/voltbro/cyphal-types.git",
+      "sha": "6d1b907cb5a6dbb6427d6db55f763e47ca0d8975",
+      "install": true,
+      "files": {
+        "voltbro/foc/State.1.0.dsdl": "cc60ea8555ed0bd8d8da2ee57a2351b20cfd08670169e4522ed60c93a1d24933",
+        "voltbro/foc/Servo.1.0.dsdl": "0b47a04e6a9b3011579b4f6705a1a85ff5b521475f40cdd57e7a271755fe5794",
+        "voltbro/foc/MIT.1.0.dsdl": "6cd0bd90fdc48eebe95431703fbbf72c5d6d4df253203f8538d23a4cff27afac"
+      }
+    },
+    {
+      "name": "public_regulated_data_types",
+      "url": "https://github.com/OpenCyphal/public_regulated_data_types.git",
+      "sha": "a229bb78e76c48a3082be163bc240b2c13ff2d89",
+      "install": true,
+      "files": {}
+    },
+    {
+      "name": "VBDriveWizard",
+      "url": "https://github.com/VBCores/VBDriveWizard.git",
+      "sha": "bbfd6b27ff53cade932eb460c09214c80422bcae",
+      "install": false,
+      "files": {}
+    },
+    {
+      "name": "VBDrive_examples",
+      "url": "https://github.com/VBCores/VBDrive_examples.git",
+      "sha": "b8473dd786c51406a1d05d1005c27ab98d58cbee",
+      "install": false,
+      "files": {}
+    },
+    {
+      "name": "bosch_imu_driver",
+      "url": "https://github.com/voltbro/bosch_imu_driver.git",
+      "sha": "57ce5017ce2715cf843b7d400affb5e225c98692",
+      "install": false,
+      "files": {}
+    },
+    {
+      "name": "ruka_python",
+      "url": "https://github.com/VB-Industrial/ruka_python.git",
+      "sha": "c4514301a582231d07e00d45ac22eb8949f12d7c",
+      "install": false,
+      "files": {}
+    },
+    {
+      "name": "opensourceleg",
+      "url": "https://github.com/neurobionics/opensourceleg.git",
+      "sha": "c8a0871fba47c4c3ba7933c85018507f82e963b0",
+      "install": false,
+      "files": {}
+    }
+  ],
+  "local_observations": [
+    {
+      "name": "VBDrive",
+      "path": "/home/robot/projects/VBDrive",
+      "sha": "60925b8777677722816dbde4fec7b5f55fc78362",
+      "status": [
+        "M App/app.cpp",
+        " M App/fdcan.cpp",
+        " M App/state_manager.cpp",
+        " M CMakeLists.txt",
+        " M Drivers/libvoltbro",
+        " M VBBoot"
+      ]
+    },
+    {
+      "name": "RUKA3",
+      "path": "/home/robot/projects/RUKA3",
+      "sha": "f8ccb2a64cd7814637482a5e81dd62ba2c5aefbf",
+      "status": [
+        "M App/joint_parameters.cpp",
+        " M App/output_state_observer.hpp",
+        " M App/robot_config.h",
+        " M App/service_motion.hpp",
+        " M Boards/g474/App/communication.cpp",
+        " M Boards/g474/Drivers/libvoltbro/voltbro/motors/bldc/foc/foc.cpp",
+        " M Boards/g474/Drivers/libvoltbro/voltbro/motors/bldc/foc/foc.hpp",
+        " M tests/service_motion_test.cpp",
+        "?? App/backlash_observer.hpp"
+      ]
+    },
+    {
+      "name": "bno055_cyphal_reader",
+      "path": "/home/robot/projects/bno055_cyphal_reader",
+      "sha": "0884732f53a39ac093bf24395cc932e7b981565c",
+      "status": [
+        "M App/main.cpp",
+        " M Drivers/libcxxcanard"
+      ]
+    },
+    {
+      "name": "libcxxcanard",
+      "path": "/home/robot/projects/libcxxcanard",
+      "sha": "c21e438284a47d02a673148fbbfb3a43184a3f1c",
+      "status": []
+    }
+  ],
+  "deployment_reference": {
+    "date": "2026-11-27",
+    "host": "192.168.1.121",
+    "hostname": "vrhand",
+    "read_only_inspection": true,
+    "overlay": "seeed-can-fd-hat-v2",
+    "driver": "mcp251xfd",
+    "clock_hz": 40000000,
+    "nominal_bitrate": 1000000,
+    "data_bitrate": 4000000,
+    "source_repository": "https://github.com/VB-Industrial/RUKA3",
+    "source_sha": "f8ccb2a64cd7814637482a5e81dd62ba2c5aefbf",
+    "source_path": "tools/can_profile.py",
+    "sha256": "f96d0a8454bd7365cf82c7e7925310c8e5778ea076639783a3699d06e39068d7",
+    "adapted_sha256": "a662bddb48a5e05bbfaf38171c1c45f773f2814ec16b0780b0d57543448ae6bb",
+    "adaptation": "TX_QUEUE_LEN=32767 for current Linux cap; bit timing unchanged"
+  }
+}

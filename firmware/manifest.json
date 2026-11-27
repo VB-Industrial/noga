@@ -1,0 +1,64 @@
+{
+  "date": "2026-11-27",
+  "target": {
+    "family": "STM32G431/G441",
+    "flash_bytes": 131072,
+    "uid_words": [
+      "001f0053",
+      "46525002",
+      "20303031"
+    ],
+    "stlink": "0670FF534867784967224812"
+  },
+  "vbdrive_sha": "a7cff73ed7a824d114a966d15961b1a0be0bfed0",
+  "vbboot_sha": "cff25d8edd2e8473076ccd912873c0a4eefe6b97",
+  "libvoltbro_sha": "da85540798da6484f2e16ef8d0d988f83d2335f5",
+  "reported_firmware_rev": "5.0.0",
+  "application_build": "MinSizeRel",
+  "bootloader_build": "Release",
+  "compiler": "arm-none-eabi-gcc (15:13.2.rel1-2) 13.2.1 20231009",
+  "can": {
+    "nominal_bitrate": 1000000,
+    "data_bitrate": 4000000,
+    "nominal_sample_point": 0.75,
+    "data_sample_point": 0.8,
+    "node_id": 109,
+    "boot_id_format": "extended",
+    "boot_can_id_configured": 109,
+    "boot_can_id_fallback": "0x444"
+  },
+  "patch_sha256": {
+    "firmware/vbboot-can1m4.patch": "19f42c609e9a750e73542cee6b2a805257228cfd95e88066be5490f1ceffcd0c",
+    "firmware/vbdrive-noga.patch": "34b21a78926b8eb07e826777883d98ca34d7185a6f13327a20cd0812a59de130",
+    "firmware/libvoltbro-can1m4.patch": "47ae1ba926a2351dbda5717437d4c5d9eb9a0da525723cff75bbd7b0b1307fa5"
+  },
+  "dsp_library": {
+    "source": "RUKA3/Boards/g431/Drivers/CMSIS/Lib/GCC/libarm_cortexM4lf_math.a",
+    "sha256": "73e7c4f8ce6ac7c3909c90a2ef0dd6d8cf99119969057c1cb898ea3bf9b40d96"
+  },
+  "artifacts": {
+    "VBDrive_full.hex": "2552ec637512ea877623ecbcc24d0060885ae598d96c440709a061a8e063e920",
+    "VBDrive.hex": "25fe4083330f5c7e27ce97dd9f336cf78602a16e6762a3bcb961963c207c60bf",
+    "VBBoot.hex": "07169ebc5b94a5a768075a5f28590c549c512060aeb2d9e9d8455747f5be45eb",
+    "programmed-flash.bin": "f6907656b3a83e2b45aeed5a23dd1426a353839106de84a38993f6bf143ba5b9",
+    "original-flash.bin": "d3fa697bd02b833eef7425111f849034054f1b8a939edb79a9fac5f907bfc002"
+  },
+  "loaded_config_changed_offsets": [
+    10
+  ],
+  "pwm_enabled_after_startup": false,
+  "can_validation": {
+    "result": "passed",
+    "interface": "can0",
+    "node_id": 109,
+    "firmware_rev": "5.0.0",
+    "heartbeat_samples_6s": 6,
+    "state": "ERROR-ACTIVE",
+    "tx_error_counter": 0,
+    "rx_error_counter": 0,
+    "bus_errors": 0,
+    "can1": "DOWN",
+    "motor_configured": false,
+    "motion_tested": false
+  }
+}

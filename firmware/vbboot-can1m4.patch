@@ -1,0 +1,45 @@
+diff --git a/App/app.c b/App/app.c
+index 93306c0..9fe8acd 100644
+--- a/App/app.c
++++ b/App/app.c
+@@ -21,7 +21,7 @@ static BootSession boot_session = {
+ static BootTransportConfig g_transport_config = {
+     .can_id = BL_CAN_STD_ID,
+     .nominal_prescaler = 1U,
+-    .data_prescaler = 1U,
++    .data_prescaler = 2U,
+     .fd_mode = true,
+     .bitrate_switch = true
+ };
+@@ -338,7 +338,7 @@ static bool transport_config_load_eeprom(BootTransportConfig* config) {
+ static void transport_config_load_defaults(void) {
+     g_transport_config.can_id = DEFAULT_NODE_ID;
+     g_transport_config.nominal_prescaler = 1U;
+-    g_transport_config.data_prescaler = 1U;
++    g_transport_config.data_prescaler = 2U;
+     transport_config_force_fd_brs(&g_transport_config);
+ }
+ 
+diff --git a/App/state_manager.c b/App/state_manager.c
+index e8ade18..a38f645 100644
+--- a/App/state_manager.c
++++ b/App/state_manager.c
+@@ -8,12 +8,12 @@ void configure_fdcan(FDCAN_HandleTypeDef* hfdcan, const BootTransportConfig* con
+     hfdcan->Init.AutoRetransmission = ENABLE;
+     hfdcan->Init.TransmitPause = DISABLE;
+     hfdcan->Init.ProtocolException = DISABLE;
+-    hfdcan->Init.NominalSyncJumpWidth = 24;
+-    hfdcan->Init.NominalTimeSeg1 = 55;
+-    hfdcan->Init.NominalTimeSeg2 = 24;
+-    hfdcan->Init.DataSyncJumpWidth = 4;
+-    hfdcan->Init.DataTimeSeg1 = 5;
+-    hfdcan->Init.DataTimeSeg2 = 4;
++    hfdcan->Init.NominalSyncJumpWidth = 2;
++    hfdcan->Init.NominalTimeSeg1 = 59;
++    hfdcan->Init.NominalTimeSeg2 = 20;
++    hfdcan->Init.DataSyncJumpWidth = 2;
++    hfdcan->Init.DataTimeSeg1 = 7;
++    hfdcan->Init.DataTimeSeg2 = 2;
+     hfdcan->Init.StdFiltersNbr = BOOTLOADER_FDCAN_STD_FILTERS;
+     hfdcan->Init.ExtFiltersNbr = BOOTLOADER_FDCAN_EXT_FILTERS;
+     hfdcan->Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;

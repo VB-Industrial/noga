@@ -1,0 +1,29 @@
+name: Software checks (no hardware)
+on: [push, pull_request]
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e '.[dev]'
+      - run: python -c 'from leg import Leg; print(Leg)'
+      - run: pytest -q --ignore=tests/test_cyphal.py
+      - run: ruff check src tests tools examples
+      - run: ruff format --check src tests tools examples
+  cyphal:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -c deploy/constraints-py312.txt -e '.[can,dev]'
+      - run: python tools/prepare_upstream.py
+      - run: PYTHONPATH=.upstream/types pytest -q
+      - run: python examples/mock_experiment.py --scenario sine --duration 0.3 --output runs/ci
