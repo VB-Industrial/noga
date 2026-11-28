@@ -1,0 +1,112 @@
+{
+  "status": "flashed_verified",
+  "upstream": "https://github.com/VB-Industrial/RUKA3",
+  "commit": "f8ccb2a64cd7814637482a5e81dd62ba2c5aefbf",
+  "profile": {
+    "RUKA3_NOGA": true,
+    "board": "g431",
+    "joint_index": 6,
+    "bootstrap": false,
+    "node_id": 109,
+    "gear_ratio": 10,
+    "current_limit_a": 2.0
+  },
+  "sha256": {
+    "hex": "a0b4d688f54db0e880db1452f72774d4dc9159533ffacc947601b07b4bad8416",
+    "elf": "f70a2315f3f5454a282ca6dfa52fd4f05265247c53ac5ff88ec9c48d0d10b87a",
+    "patch": "f277ddab5c62f59c794d1a3a74f3acd1cde0ee88e2ea283598c3178af7a805a0",
+    "cmsis_dsp": "73e7c4f8ce6ac7c3909c90a2ef0dd6d8cf99119969057c1cb898ea3bf9b40d96"
+  },
+  "memory_bytes": {
+    "flash": 77728,
+    "ram": 31128
+  },
+  "eeprom": {
+    "electrical_calibration": 256,
+    "inductive_state": 8704,
+    "type_id": "0x89ABCDF0",
+    "written": false
+  },
+  "verification": {
+    "unique_id": [
+      83,
+      0,
+      31,
+      0,
+      2,
+      80,
+      82,
+      70,
+      49,
+      48,
+      48,
+      32,
+      0,
+      0,
+      0,
+      0
+    ],
+    "fw_rev": "f8ccb2a64cd78146",
+    "arm": 0,
+    "calib_valid": true,
+    "mechanical_limits_valid": true,
+    "motion_commanded": false,
+    "calibration_commanded": false,
+    "pwm_moe": false,
+    "bdtr": 33562624,
+    "calibration_reloaded": true,
+    "current_limit_a": 2.0,
+    "phase_current_a": [
+      -0.008726515807211399,
+      -0.007797875441610813,
+      0.016524391248822212
+    ],
+    "bus_voltage": 14.501953125
+  },
+  "bootloader": {
+    "changed": false,
+    "raw_can_id": "0x6d",
+    "id_format": "extended"
+  },
+  "limitations": [
+    "Motor physical calibration accuracy not tested",
+    "Mechanical limits and zero not commissioned",
+    "GitHub copy excludes the old untracked backlash_observer.hpp",
+    "User reported calibration chatter; WrongDirection at MoveToRockStart, root cause not established; no movement after fix"
+  ],
+  "tests": {
+    "upstream_suite": "24 passed, 1 skipped, 6 subtests passed",
+    "ruff": "passed",
+    "hardware_readback": "runs/firmware-ruka3-pcal-kp10-2a/verified.json",
+    "pwm_shutdown": "1 passed; actual driver and HAL macros",
+    "position_calibration_model": "6 complete synthetic plant runs, both A/B orderings, 3 acceleration gains; no motor-speed reads; PWM off before storage; current, slew, bounds and cancellation assertions",
+    "host_regressions": "2 passed",
+    "gain_change_regression": "Kp=10, limit=2 A: 6 plant runs, stationary cap and cancellation passed",
+    "current_python_tests": "35 passed on Pi; host 5 passed, 1 skipped"
+  },
+  "artifacts": "runs/firmware-ruka3-pcal-kp10-2a",
+  "fix": "P-only output-encoder position tracking for Noga man_cal 5; unconditional PWM shutdown retained; disable bridge before blocking EEPROM persistence",
+  "man_cal_5": {
+    "feedback": "unwrapped raw output encoder position",
+    "kp_a_per_rad": 10.0,
+    "kd": 0,
+    "motor_speed_feedback": false,
+    "reference_speed_limit_rad_s": 0.15,
+    "current_limit_a": 2.0,
+    "current_buildup_a_per_s": 1,
+    "pwm_disabled_before_eeprom_write": true,
+    "physical_run_verified": false,
+    "previous_result_at_kp5": {
+      "state": "Complete",
+      "error": 0,
+      "eeprom_sequence": 1,
+      "stored_points": 256,
+      "soft_limits_rad": [
+        -1.767721176147461,
+        2.0136375427246094
+      ],
+      "backlash_reference_ticks": 30,
+      "raw_readback": "runs/firmware-ruka3-pcal-kp5/calibration-result.json"
+    }
+  }
+}

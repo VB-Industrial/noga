@@ -31,8 +31,7 @@ def rig():
 
 
 def test_explicit_backend_and_no_global_devices():
-    with pytest.raises(ValueError):
-        Leg()
+    assert Leg().config.imu["prosthetic_thigh"]["backend"] == "bno055_uart"
     with Leg("configs/example.yaml") as a, Leg("configs/example.yaml") as b:
         a.enable()
         assert a.motor.enabled and not b.motor.enabled
@@ -276,5 +275,44 @@ def test_unsupported_is_explicit(rig):
     with rig[2] as leg:
         with pytest.raises(UnsupportedOperation):
             leg.set_pd(1, 1)
-        with pytest.raises(UnsupportedOperation):
+        with pytest.raises(SafetyError):
             leg.move(1)
+
+
+def test_servo_validation_and_move_shutdown(rig, monkeypatch):
+    clock, motor, leg = rig
+    monkeypatch.setattr(leg, "loop", lambda rate_hz: periodic(
+        leg, rate_hz, clock=clock, sleep=clock.sleep))
+    with leg:
+        leg.enable()
+        leg.set_servo(angle=0.02, velocity=0, kp=1, kd=0.1)
+        assert motor.target == 0.02
+        leg.move(0.03, duration=0.5)
+        assert motor.target == pytest.approx(0.03)
+        assert not motor.enabled
+        leg.enable()
+        with pytest.raises(ValueError):
+            leg.set_servo(angle=0, kp=-1, kd=0)
+        assert not motor.enabled
+
+
+def test_move_rejects_fast_reference_and_disables(rig):
+    with rig[2] as leg:
+        leg.enable()
+        with pytest.raises(ValueError, match="velocity"):
+            leg.move(0.4, duration=0.01)
+        assert not rig[1].enabled
+
+
+def test_position_is_autonomous_and_streaming_modes_still_timeout(rig):
+    clock, motor, leg = rig
+    with leg:
+        leg.enable()
+        leg.set_position(0.1)
+        clock.sleep(1)
+        assert not leg.update().safety.faulted
+        assert motor.enabled
+        leg.set_current(0)
+        clock.sleep(0.3)
+        assert "command timeout" in leg.update().safety.reasons
+        assert not motor.enabled

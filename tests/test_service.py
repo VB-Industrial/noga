@@ -116,7 +116,7 @@ def test_updater_transaction_with_fake_target_and_fake_uploader(monkeypatch, cap
         revision = "before"
         opens = 0
 
-        def __init__(self, *args):
+        def __init__(self, *args, **kwargs):
             pass
 
         async def open(self):
@@ -129,6 +129,8 @@ def test_updater_transaction_with_fake_target_and_fake_uploader(monkeypatch, cap
 
         async def read_register(self, name):
             events.append(name)
+            if name == "device":
+                return "vbdrive"
             return "before" if self.opens == 1 else "after"
 
         async def disable(self):
@@ -160,7 +162,7 @@ def test_updater_transaction_with_fake_target_and_fake_uploader(monkeypatch, cap
         "open",
         "identity",
         "firmware_rev",
-        "vbdrive_model",
+        "device",
         "disable",
         "boot",
         "close",
@@ -178,7 +180,7 @@ def test_updater_firmware_mismatch_never_enters_boot(monkeypatch):
     import asyncio
 
     class Session:
-        def __init__(self, *args):
+        def __init__(self, *args, **kwargs):
             pass
 
         async def open(self):
@@ -202,3 +204,30 @@ def test_updater_firmware_mismatch_never_enters_boot(monkeypatch):
     )
     with pytest.raises(vbboot.DeviceError, match="Firmware mismatch"):
         asyncio.run(vbboot.execute(args, {}))
+
+
+def test_updater_does_not_mistake_unavailable_pwm_for_confirmed_off(monkeypatch):
+    import asyncio
+    import time
+
+    from leg.state import Reading
+
+    class Session:
+        heartbeat = Reading({"mode": 2}, time.monotonic(), True)
+
+        async def disable(self):
+            raise vbboot.DeviceError("Register unavailable: is_on")
+
+    async def no_sleep(delay):
+        pass
+
+    monkeypatch.setattr(vbboot.asyncio, "sleep", no_sleep)
+    with pytest.raises(vbboot.DeviceError, match="unavailable"):
+        asyncio.run(vbboot.confirm_disabled(Session()))
+    assert asyncio.run(vbboot.confirm_disabled(Session(), True)) is None
+    Session.heartbeat = Reading({"mode": 0}, time.monotonic(), True)
+    with pytest.raises(vbboot.DeviceError, match="MAINTENANCE"):
+        asyncio.run(vbboot.confirm_disabled(Session(), True))
+    Session.heartbeat = Reading({"mode": 2}, time.monotonic() - 10, True)
+    with pytest.raises(vbboot.DeviceError, match="MAINTENANCE"):
+        asyncio.run(vbboot.confirm_disabled(Session(), True))

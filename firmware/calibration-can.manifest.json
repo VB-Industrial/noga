@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-28",
+  "status": "flashed_verified",
+  "parent_manifest": "firmware/manifest.json",
+  "upstream_sha": "a7cff73ed7a824d114a966d15961b1a0be0bfed0",
+  "requires_existing_patch": "firmware/vbdrive-noga.patch",
+  "firmware_rev": "5.0.0",
+  "compiler": "arm-none-eabi-gcc 13.2.1 20231009",
+  "build_type": "MinSizeRel",
+  "flash_bytes": 102108,
+  "ram_bytes": 30040,
+  "eeprom_schema_changed": false,
+  "calibration_executed_on_hardware": false,
+  "hashes_sha256": {
+    "firmware/vbdrive-calibration-can.patch": "5a81a0b0d29486c6e638204f0f58a1cfe9e6788b8c35057aaebcfb7caa258fd9",
+    "runs/firmware-calibration-can/VBDrive.hex": "9ac59427ff3e1355aae506c2300f39837d94daaba1a10e67681546609ecccdee",
+    "runs/firmware-calibration-can/VBDrive.elf": "471722ba578a55ad10660e7d6750c00d5dc109252cacb93bba0de5c67565519e"
+  },
+  "actual_boot_can_id": "0x444",
+  "flashed_uid": [
+    83,
+    0,
+    31,
+    0,
+    2,
+    80,
+    82,
+    70,
+    49,
+    48,
+    48,
+    32,
+    0,
+    0,
+    0,
+    0
+  ],
+  "stored_calibration_valid": true,
+  "calibration_status": 0,
+  "motion_commanded": false
+}

@@ -46,6 +46,7 @@ class IMUState:
     raw_acceleration: Reading[Vector3] = field(default_factory=Reading)
     calibration: tuple[int, ...] | None = None
     errors: tuple[str, ...] = ()
+    rpy: Reading[Vector3] = field(default_factory=Reading)  # roll,pitch,yaw radians; ZYX
 
 
 @dataclass(frozen=True)

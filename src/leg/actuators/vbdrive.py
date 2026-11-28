@@ -34,6 +34,12 @@ class VBDriveReadOnly:
         asyncio.set_event_loop(self._loop)
         self._loop.call_soon(self._ready.set)
         self._loop.run_forever()
+        pending = asyncio.all_tasks(self._loop)
+        for task in pending:
+            task.cancel()
+        if pending:
+            self._loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+        self._loop.run_until_complete(self._loop.shutdown_asyncgens())
         self._loop.close()
 
     def _call(self, coroutine):
@@ -99,6 +105,7 @@ class VBDriveReadOnly:
         raise UnsupportedOperation("VBDrive adapter is telemetry-only until stand commissioning")
 
     set_position = set_velocity = set_torque = set_current = _unsupported
+    set_servo = _unsupported
 
     async def _close(self):
         if self._poll_task:

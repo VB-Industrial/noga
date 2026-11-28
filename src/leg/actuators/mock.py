@@ -86,8 +86,12 @@ class MockMotor:
             raise DeviceError("mock motor is disabled or disconnected")
         self.mode, self.target = mode, value
 
-    def set_position(self, value):
+    def set_position(self, value, *, streaming=False):
         self._command("position", value)
+
+    def set_servo(self, *, angle, velocity=0.0, kp, kd, torque_ff=0.0):
+        # Kinematic mock: records a position target, does not simulate PD forces.
+        self._command("position", angle)
 
     def set_velocity(self, value):
         self._command("velocity", value)

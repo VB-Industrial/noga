@@ -1,0 +1,12 @@
+# Real IMU only; motor is an explicit, disabled mock. No CAN connection.
+motor:
+  backend: mock
+imu:
+  prosthetic_thigh:
+    backend: bno055_uart
+    port: /dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_72e920d31c37f11184b2c852be0872e1-if00-port0
+    rate_hz: 100
+  healthy_thigh:
+    backend: "null"
+safety:
+  require_imus: false

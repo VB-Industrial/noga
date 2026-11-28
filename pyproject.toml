@@ -11,6 +11,7 @@ requires-python = ">=3.11"
 dependencies = ["PyYAML==6.0.3"]
 
 [project.optional-dependencies]
+imu = ["adafruit-circuitpython-bno055==5.4.22", "pyserial==3.5"]
 can = ["pycyphal==1.27.1", "nunavut==2.3.1", "yakut==0.14.2"]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1"]
 

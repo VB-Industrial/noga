@@ -1,7 +1,7 @@
 """Existing PyCyphal transport/presentation; NO custom frames or serialization.
 
 Contract: VBDrive a7cff73..., cyphal-types 6d1b907...; see upstream.lock.json.
-This session permits only reads, disabling and an explicit bootloader request.
+Maintenance requests (bootloader/calibration) require explicit calls.
 """
 
 import importlib
@@ -14,6 +14,10 @@ from .state import MotorState, Reading
 
 
 class VBDriveSession:
+    vendor_status_is_fault = True
+    state_type = "State_1_0"
+    state_subject = 3811
+
     def __init__(self, channel, local_node_id, node_id, *, transport=None, timeout_s=0.2):
         if (
             type(node_id) is not int
@@ -59,7 +63,7 @@ class VBDriveSession:
             self._transport = CANTransport(SocketCANMedia(self.channel, mtu=64), self.local_node_id)
         self.presentation = pycyphal.presentation.Presentation(self._transport)
         self.presentation.make_subscriber(
-            self.foc_types.State_1_0, 3811, queue_capacity=32
+            getattr(self.foc_types, self.state_type), self.state_subject, queue_capacity=32
         ).receive_in_background(self._on_state)
         self.presentation.make_subscriber(
             self.node_types.Heartbeat_1_0, 7509, queue_capacity=8
@@ -158,6 +162,22 @@ class VBDriveSession:
         if result is not True:
             raise DeviceError("VBDrive rejected bootloader request")
 
+    async def request_calibration(self):
+        """Queue an explicit calibration; acknowledgement is not completion.
+
+        The firmware temporarily suspends CAN while using its shared arena.
+        Never automatically retry this request after a communication timeout.
+        """
+        result = await self._access("calibrate", True)
+        if result is not True:
+            raise DeviceError("VBDrive rejected calibration request")
+
+    async def cancel_pending_calibration(self):
+        """Cancel a queued request only; cannot interrupt calibration with CAN paused."""
+        result = await self._access("calibrate", False)
+        if result is not False:
+            raise DeviceError("VBDrive did not cancel the pending request")
+
     async def poll(self):
         mapping = {
             "bus_current": "current",
@@ -179,7 +199,9 @@ class VBDriveSession:
         errors = []
         if not self.heartbeat.fresh(time.monotonic(), 2.5):
             errors.append("heartbeat missing or stale")
-        elif self.heartbeat.value["health"] >= 2 or self.heartbeat.value["status"] != 0:
+        elif self.heartbeat.value["health"] >= 2 or (
+            self.vendor_status_is_fault and self.heartbeat.value["status"] != 0
+        ):
             errors.append("VBDrive heartbeat reports interlock/fault")
         if self.last_poll_error:
             errors.append(self.last_poll_error)

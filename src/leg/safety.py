@@ -25,6 +25,7 @@ class Safety:
     def check(self, now, motor, imus, last_command):
         cfg = self.config
         found = list(motor.errors)
+        autonomous_position = last_command is not None and last_command.mode == "position"
         fields = [
             ("position", motor.position, cfg.min_position, cfg.max_position, True),
             ("velocity", motor.velocity, -cfg.max_velocity, cfg.max_velocity, True),
@@ -37,7 +38,10 @@ class Safety:
             if required or sample.value is not None:
                 if not sample.fresh(now, cfg.telemetry_max_age_s):
                     found.append(f"{name}: stale or invalid")
-                elif not isfinite(sample.value) or not lower <= sample.value <= upper:
+                elif not isfinite(sample.value) or (
+                    not (autonomous_position and name == "velocity")
+                    and not lower <= sample.value <= upper
+                ):
                     found.append(f"{name}: outside limits")
         if not motor.enabled.fresh(now, cfg.telemetry_max_age_s):
             found.append("enabled: stale or invalid")
@@ -54,7 +58,7 @@ class Safety:
                         found.append(f"{name}.{field}: stale or invalid")
                     elif not all(isfinite(x) for x in s.value):
                         found.append(f"{name}.{field}: non-finite")
-        if self.armed and (
+        if self.armed and not autonomous_position and (
             last_command is None or now - last_command.timestamp > cfg.command_timeout_s
         ):
             found.append("command timeout")
@@ -64,7 +68,8 @@ class Safety:
 
     def validate_command(self, mode, value):
         if not self.armed or self.reasons:
-            raise SafetyError("Motion requires explicit enable and cleared faults")
+            detail = ": " + "; ".join(self.reasons) if self.reasons else ""
+            raise SafetyError("Motion requires explicit enable and cleared faults" + detail)
         cfg = self.config
         limits = {
             "position": (cfg.min_position, cfg.max_position),

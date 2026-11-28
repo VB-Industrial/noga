@@ -35,6 +35,20 @@ def rotate(q, vector):
     return multiply(multiply(q, (0.0, *vector)), conjugate(q))[1:]
 
 
+def quaternion_to_rpy(q):
+    """ZYX yaw-pitch-roll decomposition; output roll,pitch,yaw in radians.
+
+    Normalize a local copy for conversion; never modify the source quaternion.
+    Euler angles have the usual singularity at pitch +/- pi/2.
+    """
+    w, x, y, z = normalized(q)
+    return (
+        math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)),
+        math.asin(max(-1.0, min(1.0, 2 * (w * y - z * x)))),
+        math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)),
+    )
+
+
 class NullIMU:
     def open(self):
         pass
@@ -90,7 +104,7 @@ class MountedIMU:
                 return replace(reading, valid=False)
 
         # q_WS * q_ST = q_WT, where q_ST is inverse of sensor->thigh.
-        return replace(
+        mounted = replace(
             state,
             orientation=transform(
                 state.orientation,
@@ -106,6 +120,9 @@ class MountedIMU:
                 state.raw_acceleration, lambda v: rotate(self.sensor_to_thigh, v)
             ),
         )
+        if state.rpy.value is not None:
+            mounted = replace(mounted, rpy=transform(mounted.orientation, quaternion_to_rpy))
+        return mounted
 
     def close(self):
         self.sensor.close()

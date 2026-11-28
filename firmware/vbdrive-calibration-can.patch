@@ -1,0 +1,417 @@
+diff --git a/App/app.cpp b/App/app.cpp
+index 80ef31e..842fab1 100755
+--- a/App/app.cpp
++++ b/App/app.cpp
+@@ -95,6 +95,8 @@ InductiveSensor inductive_sensor(
+     GpioPin(SPI3_CS_GPIO_Port, SPI3_CS_Pin)
+ );
+ VBInverter motor_inverter(&hadc1, &hadc2);
++static bool calibration_record_loaded = false;
++static bool calibration_record_valid = false;
+ alignas(4) static CalibrationData calibration_data;  // avoid stack overflow and misalignment issues for I2C EEPROM
+ static std::aligned_storage_t<sizeof(VBDrive), alignof(VBDrive)> motor_storage;
+ static VBDrive* motor = nullptr;
+@@ -208,26 +210,36 @@ static void report_calibration_progress(int done, int total) {
+             get_app_manager().service_temperature();
+             return motor->get_status() == VBDriveStatus::NOMINAL;
+         });
+-    if (!success) {
+-        app_manager.set_motor_enabled(false);
++    // De-energize before EEPROM writes, including their fatal-error path.
++    const bool stopped = app_manager.set_motor_enabled(false) == ParameterWriteResult::OK;
++    if (!success || !stopped) {
+         app_manager.set_state(CommandState::NOT_CALIBRATED);
+         resume_cyphal_after_calibration();
+         return false;
+     }
+     calibration_data.was_calibrated = true;
+     HAL_IMPORTANT(eeprom.write<CalibrationData>(&calibration_data, CALIBRATION_PLACEMENT))
++    calibration_record_valid = true;
++    calibration_record_loaded = true;
+     motor->apply_calibration(calibration_data);
+ 
+-    const bool stopped = was_on || motor->set_state(false) == HAL_OK;
+     app_manager.set_state(CommandState::RUNNING);
+     resume_cyphal_after_calibration();
+     return stopped;
+ }
+ 
+-void apply_calibration() {
+-    if (calibration_data.type_id == 0) {  // uninitialized, try to read from EEPROM
++bool stored_calibration_valid() {
++    if (!calibration_record_loaded) {
+         HAL_IMPORTANT(eeprom.read<CalibrationData>(&calibration_data, CALIBRATION_PLACEMENT))
++        calibration_record_valid = calibration_data.type_id == CalibrationData::TYPE_ID &&
++                                   calibration_data.was_calibrated;
++        calibration_record_loaded = true;
+     }
++    return calibration_record_valid;
++}
++
++void apply_calibration() {
++    (void)stored_calibration_valid();
+     if (calibration_data.type_id != CalibrationData::TYPE_ID || !calibration_data.was_calibrated) {
+         auto& app_manager = get_app_manager();
+         char warning_message[] = "Motor is not calibrated! Movement forbidden\n\r\0";
+@@ -303,6 +315,7 @@ void app() {
+         process_serial();
+         get_app_manager().persist_pending_config();
+         reboot_to_bootloader_if_requested();
++        app_manager.service_pending_calibration();
+ 
+         millis current_time = millis_32();
+         monitor_loop(current_time);
+diff --git a/App/app.h b/App/app.h
+index e2286b7..b63bb6f 100755
+--- a/App/app.h
++++ b/App/app.h
+@@ -14,4 +14,5 @@ void start_timers();
+ void monitor_loop(uint32_t now);
+ bool is_able_to_calibrate();
+ bool do_calibrate();
++bool stored_calibration_valid();
+ void reboot_to_bootloader();
+diff --git a/App/config/config.cpp b/App/config/config.cpp
+index d2120a0..488d6dc 100644
+--- a/App/config/config.cpp
++++ b/App/config/config.cpp
+@@ -29,6 +29,9 @@ void record_invalid_command() {
+     const auto& base = data.base;
+     value = {};
+     switch (id) {
++        case ParameterId::CALIBRATE: value.emplace<bool>(get_app_manager().calibration_requested()); return true;
++        case ParameterId::CALIBRATION_STATUS: value.emplace<uint32_t>(get_app_manager().get_calibration_status()); return true;
++        case ParameterId::CALIBRATION_VALID: value.emplace<bool>(stored_calibration_valid()); return true;
+         case ParameterId::MAX_TEMP: value = value_or_default(config.max_temp, parameter_default<float>(ParameterId::MAX_TEMP)); return true;
+         case ParameterId::RESTART_TEMP: value = value_or_default(config.restart_temp, parameter_default<float>(ParameterId::RESTART_TEMP)); return true;
+         case ParameterId::SERVO_POS_P_GAIN: value = value_or_default(config.servo_pos_p_gain, parameter_default<float>(ParameterId::SERVO_POS_P_GAIN)); return true;
+@@ -355,6 +358,9 @@ ParameterWriteResult write_runtime_parameter(ParameterId id, const ParameterValu
+         bootloader_reboot_pending |= std::get<bool>(value);
+         return ParameterWriteResult::OK;
+     }
++    if (id == ParameterId::CALIBRATE) {
++        return get_app_manager().request_calibration(std::get<bool>(value));
++    }
+     if (id != ParameterId::IS_ON) {
+         return ParameterWriteResult::READ_ONLY;
+     }
+diff --git a/App/config/config.hpp b/App/config/config.hpp
+index b61efc5..2b3a328 100644
+--- a/App/config/config.hpp
++++ b/App/config/config.hpp
+@@ -71,7 +71,10 @@ enum class ParameterId : uint8_t {
+     RATED_MAX_CURRENT,
+     VELOCITY_PLANNING_TOLERANCE,
+     MAX_TEMP,
+-    RESTART_TEMP
++    RESTART_TEMP,
++    CALIBRATE,
++    CALIBRATION_STATUS,
++    CALIBRATION_VALID
+ };
+ 
+ using ParameterValue = std::variant<uint32_t, int32_t, float, bool, std::string_view>;
+@@ -94,7 +97,7 @@ enum class ParameterWriteResult : uint8_t {
+     UNAVAILABLE
+ };
+ 
+-inline constexpr std::array<ParameterDefinition, 50> PARAMETER_CATALOG{{
++inline constexpr std::array<ParameterDefinition, 53> PARAMETER_CATALOG{{
+     {ParameterId::GEAR,          "gear",          ParameterType::NATURAL32, true,  true, ParameterValue{uint32_t{36}}},
+     {ParameterId::MAX_I,         "max_i",         ParameterType::REAL32,    true,  true, ParameterValue{float{NAN}}},
+     {ParameterId::MAX_SPD,       "max_spd",       ParameterType::REAL32,    true,  true, ParameterValue{float{NAN}}},
+@@ -145,6 +148,9 @@ inline constexpr std::array<ParameterDefinition, 50> PARAMETER_CATALOG{{
+     {ParameterId::VELOCITY_PLANNING_TOLERANCE, "velocity_planning_tolerance", ParameterType::REAL32, true, true, ParameterValue{float{0.5f}}},
+     {ParameterId::MAX_TEMP, "max_temp", ParameterType::REAL32, true, true, ParameterValue{DEFAULT_MAX_STATOR_TEMPERATURE_K}},
+     {ParameterId::RESTART_TEMP, "restart_temp", ParameterType::REAL32, true, true, ParameterValue{DEFAULT_RESTART_STATOR_TEMPERATURE_K}},
++    {ParameterId::CALIBRATE, "calibrate", ParameterType::BIT, true, false, std::nullopt},
++    {ParameterId::CALIBRATION_STATUS, "calibration_status", ParameterType::NATURAL32, false, false, std::nullopt},
++    {ParameterId::CALIBRATION_VALID, "calibration_valid", ParameterType::BIT, false, false, std::nullopt},
+ }};
+ 
+ consteval bool parameter_catalog_is_valid() {
+diff --git a/App/state_manager/state_manager.cpp b/App/state_manager/state_manager.cpp
+index 00a3c67..29b2964 100644
+--- a/App/state_manager/state_manager.cpp
++++ b/App/state_manager/state_manager.cpp
+@@ -13,10 +13,15 @@ DriveConfig& DriveStateController::get_config() { return configs.get_config(); }
+ DriveConfig& DriveStateController::get_committed_config() { return configs.get_committed_config(); }
+ uint8_t DriveStateController::get_node_id() const { return configs.get_committed_config().base.node_id; }
+ CommandState DriveStateController::get_state() const { return app_state; }
+-bool DriveStateController::is_app_running() const { return app_state == CommandState::RUNNING; }
++bool DriveStateController::is_app_running() const { return app_state == CommandState::RUNNING && !calibration_pending; }
+ bool DriveStateController::is_logging() const { return is_app_running() && logging; }
+ 
+ ParameterWriteResult DriveStateController::set_motor_enabled(bool enabled) {
++    if (!enabled && calibration_pending) {
++        calibration_pending = false;
++        calibration_status = 5;
++    }
++    if (enabled && calibration_pending) return ParameterWriteResult::INVALID;
+     auto motor = get_motor();
+     if (!motor) return ParameterWriteResult::UNAVAILABLE;
+     if (enabled && !is_app_running()) return ParameterWriteResult::INVALID;
+@@ -30,6 +35,38 @@ ParameterWriteResult DriveStateController::set_motor_enabled(bool enabled) {
+     return motor->set_state(enabled) == HAL_OK ? ParameterWriteResult::OK : ParameterWriteResult::INVALID;
+ }
+ 
++ParameterWriteResult DriveStateController::request_calibration(bool requested) {
++    if (!requested) {
++        if (calibration_pending) { calibration_pending = false; calibration_status = 5; }
++        return ParameterWriteResult::OK;
++    }
++    if (calibration_pending) return ParameterWriteResult::OK; // idempotent while queued
++    if (!is_able_to_calibrate()) return ParameterWriteResult::INVALID;
++    if (set_motor_enabled(false) != ParameterWriteResult::OK) return ParameterWriteResult::INVALID;
++    calibration_status = 1;
++    calibration_pending = true;
++    calibration_requested_at = millis_32();
++    return ParameterWriteResult::OK;
++}
++
++bool DriveStateController::run_calibration() {
++    if (!is_able_to_calibrate() || set_motor_enabled(false) != ParameterWriteResult::OK) {
++        calibration_status = 4;
++        return false;
++    }
++    calibration_status = 2;
++    const bool success = do_calibrate();
++    const bool disabled = set_motor_enabled(false) == ParameterWriteResult::OK;
++    calibration_status = success && disabled ? 3 : 4;
++    return success && disabled;
++}
++
++void DriveStateController::service_pending_calibration() {
++    if (!calibration_pending || uint32_t(millis_32() - calibration_requested_at) < 250U) return;
++    calibration_pending = false;
++    (void)run_calibration(); // outside CAN callback; shared CAN arena is now reusable
++}
++
+ [[gnu::optimize("Os")]] bool DriveStateController::service_temperature() {
+     auto motor = get_motor();
+     if (!motor) return true;
+@@ -54,6 +91,10 @@ void DriveStateController::request_startup_enable() {
+ 
+ void DriveStateController::set_state(CommandState state) {
+     if (state != CommandState::RUNNING) logging = false;
++    if (calibration_pending && state != app_state) {
++        calibration_pending = false;
++        calibration_status = 5;
++    }
+     app_state = state;
+ }
+ 
+@@ -100,7 +141,7 @@ void DriveStateController::process_command(std::string_view command, UARTRespons
+         if (!is_able_to_calibrate()) responses.append("CALIBRATE ERROR: conditions not met\r\n");
+         else {
+             serial_send_message("CALIBRATE OK\r\n");
+-            const bool success = do_calibrate();
++            const bool success = run_calibration();
+             serial_wait_for_uart();
+             responses.append(success ? "CALIBRATE FINISH\r\n" :
+                 get_motor() && get_motor()->get_status() == VBDriveStatus::COOLING_DOWN
+@@ -119,6 +160,7 @@ void DriveStateController::process_command(std::string_view command, UARTRespons
+     }
+     if (command == "HELP") { serial_print_help(responses); return; }
+     if (command == "STOP") {
++        (void)request_calibration(false);
+         if (auto motor = get_motor()) {
+             motor->reset_servo_input();
+             motor->set_voltage_point(0.0f);
+diff --git a/App/state_manager/state_manager.h b/App/state_manager/state_manager.h
+index da8fe5b..be983c6 100644
+--- a/App/state_manager/state_manager.h
++++ b/App/state_manager/state_manager.h
+@@ -15,6 +15,9 @@ class DriveStateController {
+     CommandState state_before_config = CommandState::INIT;
+     bool restore_motor_enable = false;
+     bool logging = false;
++    bool calibration_pending = false;
++    uint32_t calibration_requested_at = 0;
++    uint32_t calibration_status = 0; // 0 idle, 1 queued, 2 running, 3 success, 4 failed, 5 cancelled
+ 
+ public:
+     explicit DriveStateController(EEPROM& eeprom);
+@@ -26,6 +29,11 @@ class DriveStateController {
+     void set_state(CommandState state);
+     bool is_app_running() const;
+     bool is_logging() const;
++    ParameterWriteResult request_calibration(bool requested);
++    uint32_t get_calibration_status() const { return calibration_status; }
++    bool calibration_requested() const { return calibration_pending || calibration_status == 2; }
++    bool run_calibration();
++    void service_pending_calibration();
+     ParameterWriteResult set_motor_enabled(bool enabled);
+     bool service_temperature();
+     void request_startup_enable();
+diff --git a/tests/parameter_interfaces.py b/tests/parameter_interfaces.py
+index 4a884b2..f92f0bd 100644
+--- a/tests/parameter_interfaces.py
++++ b/tests/parameter_interfaces.py
+@@ -709,7 +709,7 @@ def extract_function(text, signature):
+     }
+     command("is_on:0");
+ 
+-    assert(PARAMETER_CATALOG.size()==50);
++    assert(PARAMETER_CATALOG.size()==53);
+     assert(command("max_temp:?").find("363.149")!=std::string::npos ||
+            command("max_temp:?").find("363.150")!=std::string::npos);
+     device.inverter.stator=59;
+@@ -784,7 +784,46 @@ def extract_function(text, signature):
+     device.inverter.stator=95;manager.request_startup_enable();assert(!device.on);
+     device.inverter.stator=59;manager.service_temperature();assert(device.on);
+     command("is_on:0");
+-    puts("PASS: 50 shared registers, planning tolerance persistence/validation, Serial/Cyphal isolation, Servo apply and boot commands");
++    // Both transports share execution; CAN queues outside its receive callback.
++    const auto before_cal = calibrations;
++    fill_register_bit(input,true); access("calibrate",input);
++    assert(calibrations==before_cal && !device.on && manager.get_calibration_status()==1);
++    assert(!apply_servo_command(3,.1f));
++    fill_register_bit(input,true); access("is_on",input); assert(!device.on);
++    access("calibrate",input); // duplicate does not postpone or run it
++    test_millis+=249; manager.service_pending_calibration(); assert(calibrations==before_cal);
++    ++test_millis; manager.service_pending_calibration();
++    assert(calibrations==before_cal+1 && manager.get_calibration_status()==3 && !device.on);
++    manager.service_pending_calibration(); assert(calibrations==before_cal+1);
++    fill_register_bit(input,true); access("calibrate",input);
++    fill_register_bit(input,false); access("calibrate",input);
++    test_millis+=300; manager.service_pending_calibration();
++    assert(calibrations==before_cal+1 && manager.get_calibration_status()==5);
++    fill_register_bit(input,true); access("calibrate",input);
++    fill_register_bit(input,false); access("is_on",input);
++    test_millis+=300; manager.service_pending_calibration(); assert(calibrations==before_cal+1);
++    fill_register_bit(input,true); access("calibrate",input);
++    command("CONFIG"); test_millis+=300; manager.service_pending_calibration();
++    assert(calibrations==before_cal+1); command("EXIT");
++    calibration_success=false;
++    fill_register_bit(input,true); access("calibrate",input);
++    test_millis+=250; manager.service_pending_calibration();
++    assert(calibrations==before_cal+2 && manager.get_calibration_status()==4 && !device.on);
++    calibration_success=true;
++    assert(command("CALIBRATE")=="CALIBRATE FINISH\r\n");
++    assert(calibrations==before_cal+3 && manager.get_calibration_status()==3 && !device.on);
++    manager.set_state(CommandState::CONFIG);
++    fill_register_bit(input,true); access("calibrate",input);
++    assert(!manager.calibration_requested()); manager.set_state(CommandState::RUNNING);
++    // Runtime calibration requests never mark configuration/EEPROM pending.
++    const auto cal_writes=eeprom.writes;
++    manager.persist_pending_config();
++    const auto after_pending=eeprom.writes;
++    fill_register_bit(input,true); access("calibrate",input);
++    fill_register_bit(input,false); access("calibrate",input);
++    manager.persist_pending_config(); assert(eeprom.writes==after_pending);
++    (void)cal_writes;
++    puts("PASS: 53 shared registers, planning tolerance persistence/validation, Serial/Cyphal isolation, Servo apply and boot commands");
+ }
+ '''
+ 
+@@ -809,7 +848,9 @@ def extract_function(text, signature):
+ UART_HandleTypeDef huart2;
+ bool is_able_to_calibrate() {return get_app_manager().get_state()==CommandState::RUNNING ||
+                                   get_app_manager().get_state()==CommandState::NOT_CALIBRATED;}
+-bool do_calibrate() {++calibrations; return true;}
++bool calibration_success=true;
++bool stored_calibration_valid() { return true; }
++bool do_calibrate() {++calibrations; device.on=true; return calibration_success;}
+ void reboot_to_bootloader(){++boots;}
+ #include "config/config.cpp"
+ #include "state_manager/state_manager.cpp"
+diff --git a/tests/thermal_protection.py b/tests/thermal_protection.py
+index 5067571..991435f 100644
+--- a/tests/thermal_protection.py
++++ b/tests/thermal_protection.py
+@@ -208,9 +208,12 @@ def function(source, signature):
+ constexpr int HAL_OK=0;
+ #define HAL_IMPORTANT(expr) assert((expr)==0);
+ enum class VBDriveStatus {NOMINAL,COOLING_DOWN};
++enum class ParameterWriteResult { OK=0 };
+ enum class CommandState {RUNNING,CALIBRATING,NOT_CALIBRATED};
++bool calibration_record_valid=false, calibration_record_loaded=false;
+ struct CalibrationData {bool was_calibrated=false;void reset(){was_calibrated=false;}} calibration_data;
+-struct EEPROM {unsigned writes=0;template<class T> int write(T*,unsigned){++writes;return 0;}} eeprom;
++bool pwm_is_disabled();
++struct EEPROM {unsigned writes=0;template<class T> int write(T*,unsigned){assert(pwm_is_disabled());++writes;return 0;}} eeprom;
+ unsigned paused=0,resumed=0,discarded=0;
+ constexpr unsigned CALIBRATION_PLACEMENT=0x100,SHARED_BUFFER_SIZE=16384;
+ std::byte cyphal_queue_buffer_shared[SHARED_BUFFER_SIZE];
+@@ -239,8 +242,9 @@ def function(source, signature):
+  bool restore=true;
+  void set_state(CommandState s){state=s;}
+  void service_temperature(){if(device.status==VBDriveStatus::COOLING_DOWN)device.on=false;}
+- int set_motor_enabled(bool enable){restore=false;return device.set_state(enable);}
++ ParameterWriteResult set_motor_enabled(bool enable){restore=false;return static_cast<ParameterWriteResult>(device.set_state(enable));}
+ } manager;
++bool pwm_is_disabled(){return !device.on && !manager.restore;}
+ auto& get_app_manager(){return manager;}
+ """+function(app,'bool do_calibrate()')+r"""
+ int main(){
+@@ -250,7 +254,7 @@ def function(source, signature):
+   const bool success=do_calibrate();
+   assert(success==!trip && paused==1 && resumed==1 && discarded==1);
+   assert(eeprom.writes==(trip?0:1) && device.applied==!trip);
+-  assert(device.on==(!trip && was_on));
++  assert(!device.on && !manager.restore);
+   assert(manager.state==(trip?CommandState::NOT_CALIBRATED:CommandState::RUNNING));
+   if(trip)assert(!manager.restore && !calibration_data.was_calibrated);
+  }
+diff --git a/tests/calibration_storage.py b/tests/calibration_storage.py
+new file mode 100644
+index 0000000..f35d68b
+--- /dev/null
++++ b/tests/calibration_storage.py
+@@ -0,0 +1,55 @@
++#!/usr/bin/env python3
++"""Compile the production EEPROM calibration inspection with a read-only storage double."""
++from pathlib import Path
++import subprocess
++import tempfile
++
++ROOT = Path(__file__).resolve().parents[1]
++source = (ROOT / 'App/app.cpp').read_text()
++start = source.index('bool stored_calibration_valid()')
++opening = source.index('{', start)
++end, depth = opening + 1, 1
++while depth:
++    depth += (source[end] == '{') - (source[end] == '}')
++    end += 1
++function = source[start:end]
++program = r'''
++#include <cassert>
++#include <cstdint>
++struct CalibrationData {
++    static constexpr uint32_t TYPE_ID=0x89ABCDF0;
++    bool was_calibrated=false;
++    uint32_t type_id=0;
++} calibration_data;
++constexpr unsigned CALIBRATION_PLACEMENT=0x100;
++bool calibration_record_loaded=false, calibration_record_valid=false;
++struct Storage {
++    CalibrationData saved;
++    unsigned reads=0;
++    template<class T> int read(T* out,unsigned address) {
++        assert(address==CALIBRATION_PLACEMENT); ++reads; *out=saved; return 0;
++    }
++} eeprom;
++#define HAL_IMPORTANT(call) assert((call)==0);
++''' + function + r'''
++int main() {
++    for (auto type : {uint32_t{0}, uint32_t{0xffffffff}, uint32_t{0x89ABCDEF}, CalibrationData::TYPE_ID}) {
++        for (bool marked : {false,true}) {
++            calibration_record_loaded=false; calibration_record_valid=false;
++            eeprom.saved={marked,type}; eeprom.reads=0;
++            const bool expected=type==CalibrationData::TYPE_ID && marked;
++            assert(stored_calibration_valid()==expected);
++            assert(eeprom.reads==1);
++            assert(eeprom.saved.type_id==type && eeprom.saved.was_calibrated==marked);
++            assert(stored_calibration_valid()==expected && eeprom.reads==1);
++        }
++    }
++}
++'''
++with tempfile.TemporaryDirectory(prefix='vbdrive-calibration-storage-') as temp:
++    path = Path(temp)
++    (path / 'test.cpp').write_text('#include <initializer_list>\n' + program)
++    subprocess.run(['c++', '-std=c++20', '-Wall', '-Wextra', str(path / 'test.cpp'),
++                    '-o', str(path / 'test')], check=True)
++    subprocess.run([str(path / 'test')], check=True)
++print('PASS: EEPROM calibration format/flag inspection is read-only and cached')

@@ -25,6 +25,8 @@ class Leg:
         clock=time.monotonic,
     ):
         self.clock = clock
+        if config is None and motor is None:
+            config = Config.bench()
         self.config = Config.load(config) if isinstance(config, (str, bytes)) else config
         # pathlib.Path is accepted without treating an arbitrary object as a config.
         if self.config is not None and not isinstance(self.config, Config):
@@ -36,6 +38,10 @@ class Leg:
             backend = opts.pop("backend")
             if backend == "mock":
                 motor = MockMotor(clock=clock, **opts)
+            elif backend == "ruka3":
+                from .actuators.ruka3 import RUKA3Motor
+
+                motor = RUKA3Motor(**opts)
             elif backend == "vbdrive_readonly":
                 from .actuators.vbdrive import VBDriveReadOnly
 
@@ -46,6 +52,10 @@ class Leg:
 
         def make_imu(role, supplied):
             if supplied is not None:
+                from .sensors.imu.bno055 import BNO055UART
+
+                if isinstance(supplied, BNO055UART):
+                    return supplied
                 return MountedIMU(supplied)
             opts = dict(self.config.imu.get(role, {}) if self.config else {})
             backend = opts.pop("backend", "null")
@@ -54,6 +64,13 @@ class Leg:
                 device = MockIMU(clock=clock, **opts)
             elif backend == "null" and not opts:
                 device = NullIMU()
+            elif backend == "bno055_uart":
+                from .sensors.imu.bno055 import BNO055UART
+
+                device = BNO055UART(**opts)
+                # Preserve the sensor quaternion verbatim unless mounting is explicit.
+                if "sensor_to_thigh" not in self.config.imu.get(role, {}):
+                    return device
             else:
                 raise ValueError(f"Unsupported IMU configuration: {role}/{backend}")
             return MountedIMU(device, mounting)
@@ -214,12 +231,15 @@ class Leg:
         """MVP policy: stop then disable; no automatic hold or re-enable."""
         self._shutdown_motor()
 
-    def _command(self, mode, value):
+    def _command(self, mode, value, *, streaming=False):
         self.update()
         try:
             self.safety.validate_command(mode, value)
-            getattr(self.motor, f"set_{mode}")(value)
-            self.command = Command(self.clock(), mode, value)
+            if mode == "position" and streaming:
+                self.motor.set_position(value, streaming=True)
+            else:
+                getattr(self.motor, f"set_{mode}")(value)
+            self.command = Command(self.clock(), "move" if streaming else mode, value)
         except Exception:
             self.safety.latch(f"{mode} command rejected or failed")
             self._shutdown_motor()
@@ -255,8 +275,54 @@ class Leg:
     def set_pd(self, kp, kd):
         raise UnsupportedOperation("Choose explicit native position/MIT gains after commissioning")
 
-    def move(self, *args, **kwargs):
-        raise UnsupportedOperation("Use explicit set_position or a bounded research trajectory")
+    def set_servo(self, *, angle, velocity=0.0, kp, kd, torque_ff=0.0):
+        """Send one native drive PD command. Caller must refresh before timeout."""
+        import math
+
+        self.update()
+        try:
+            self.safety.validate_command("position", angle)
+            self.safety.validate_command("velocity", velocity)
+            self.safety.validate_command("torque", torque_ff)
+            if any(isinstance(v, bool) or not math.isfinite(v) or v < 0 for v in (kp, kd)):
+                raise ValueError("kp and kd must be finite and nonnegative")
+            self.motor.set_servo(angle=angle, velocity=velocity, kp=kp, kd=kd, torque_ff=torque_ff)
+            self.command = Command(self.clock(), "servo", angle)
+        except Exception:
+            self.safety.latch("servo command rejected or failed")
+            self._shutdown_motor()
+            raise
+
+    def move(self, angle, *, duration=2.0, rate_hz=50):
+        """Blocking smooth position reference; disable on completion or failure.
+
+        Explicit enable is required. Completion means the reference was sent,
+        not that the measured position has settled at the destination.
+        """
+        import math
+        from contextlib import closing
+
+        try:
+            self.safety.validate_command("position", angle)
+            if any(isinstance(v, bool) or not math.isfinite(v) or v <= 0
+                   for v in (duration, rate_hz)):
+                raise ValueError("duration and rate_hz must be finite and positive")
+            if 1 / rate_hz >= self.safety.config.command_timeout_s:
+                raise ValueError("move rate must refresh before command timeout")
+            start = self.get_angle()
+            if 1.875 * abs(angle - start) / duration > self.safety.config.max_velocity:
+                raise ValueError("move reference exceeds velocity limit; increase duration")
+            started = self.clock()
+            with closing(self.loop(rate_hz)) as loop:
+                for state in loop:
+                    fraction = min(1.0, (state.timestamp - started) / duration)
+                    smooth = fraction**3 * (10 - 15 * fraction + 6 * fraction**2)
+                    self._command("position", start + (angle - start) * smooth, streaming=True)
+                    if fraction >= 1:
+                        break
+        finally:
+            self.stop()
+        return self.update()
 
     def loop(self, rate_hz=100):
         return periodic(self, rate_hz, clock=self.clock)

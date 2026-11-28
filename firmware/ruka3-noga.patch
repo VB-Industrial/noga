@@ -1,0 +1,302 @@
+diff --git a/App/calibration_service.cpp b/App/calibration_service.cpp
+index 45bffa0..05e8b81 100644
+--- a/App/calibration_service.cpp
++++ b/App/calibration_service.cpp
+@@ -11,6 +11,15 @@ bool outputs_enabled{};
+ float commanded_current{};
+ std::uint32_t current_updated_at{};
+ void reset_current_command() { commanded_current = 0; current_updated_at = 0; }
++#ifdef RUKA3_NOGA
++// Only man_cal 5 on the knee uses this controller. No motor-speed feedback.
++bool position_control{};
++std::uint16_t previous_output_raw{};
++std::int32_t output_ticks{};
++float position_reference{};
++bool position_was_moving{};
++constexpr float position_kp_a_per_rad = 10.0F;
++#endif
+ constexpr float units_per_rad = ruka3::kCalibrationReferenceTicksPerTurn / 6.28318530718F;
+ std::int32_t reference() { return std::lround(calibration_board_angle() * units_per_rad); }
+ bool manual_stage(EncoderCalibrationState state) {
+@@ -28,6 +37,9 @@ void calibration_cancel() {
+     outputs_enabled = false;
+     manual_velocity = 0;
+     reset_current_command();
++#ifdef RUKA3_NOGA
++    position_control = false;
++#endif
+ }
+ 
+ bool calibration_manual_command(std::int32_t command, std::uint32_t now) {
+@@ -38,10 +50,22 @@ bool calibration_manual_command(std::int32_t command, std::uint32_t now) {
+     calibration_board_disable();
+     outputs_enabled = false;
+     reset_current_command();
+-    const bool ok = command == 1 ? core.begin_manual(true, calibration_board_raw()) :
+-        core.advance_manual(now, true, calibration_board_raw(), command);
++#ifdef RUKA3_NOGA
++    position_control = false;
++#endif
++    const auto raw = calibration_board_raw();
++    const bool ok = command == 1 ? core.begin_manual(true, raw) :
++        core.advance_manual(now, true, raw, command);
+     if (!ok) return false;
+     if (command == 5) {
++#ifdef RUKA3_NOGA
++        position_control = true;
++        previous_output_raw = raw;
++        output_ticks = 0;
++        position_reference = 0;
++        position_was_moving = false;
++        current_updated_at = now;
++#endif
+         reference_zero = reference();
+         outputs_enabled = calibration_board_enable();
+         if (!outputs_enabled) { core.fail(EncoderCalibrationError::Driver); return false; }
+@@ -71,6 +95,9 @@ bool calibration_begin_backlash(std::uint32_t now) {
+     outputs_enabled = false;
+     manual_velocity = 0;
+     reset_current_command();
++#ifdef RUKA3_NOGA
++    position_control = false;
++#endif
+     reference_zero = reference();
+     if (!core.begin_backlash(now, true, calibration_board_raw())) return false;
+     outputs_enabled = calibration_board_enable();
+@@ -84,8 +111,22 @@ void calibration_service_update(std::uint32_t now) {
+     if (!core.blocks_normal_control()) return;
+     const auto previous = core.state();
+     if (outputs_enabled && !calibration_board_available()) core.fail(EncoderCalibrationError::Driver);
++    // Persistence is blocking: shut down the bridge BEFORE entering storage.
++    if (outputs_enabled && core.state() == EncoderCalibrationState::Saving) {
++        calibration_board_disable();
++        outputs_enabled = false;
++        reset_current_command();
++    }
++#ifdef RUKA3_NOGA
++    if (outputs_enabled && position_control && core.state() == EncoderCalibrationState::Processing) {
++        // Do not leave a stale holding-current command during table processing.
++        commanded_current = 0;
++        calibration_board_current(0);
++    }
++#endif
+     const auto motor_reference = reference();
+-    auto action = core.update(now, true, calibration_board_raw(), motor_reference - reference_zero);
++    const auto raw = calibration_board_raw();
++    auto action = core.update(now, true, raw, motor_reference - reference_zero);
+     if (action.zero_tmc_position) reference_zero = motor_reference; // Same snapshot as the captured sample.
+     if (manual_stage(core.state()) && outputs_enabled) {
+         if (now - manual_command_at >= ruka3::joint_profile(RUKA3_JOINT_INDEX).safety.command_timeout_ms)
+@@ -95,20 +136,50 @@ void calibration_service_update(std::uint32_t now) {
+     }
+     if (action.disable_driver) { calibration_board_disable(); outputs_enabled = false; }
+     else if (outputs_enabled && action.command_velocity) {
++        float max_velocity = ruka3::kCalibrationMaxVelocityRadS;
++#ifdef RUKA3_NOGA
++        if (position_control) max_velocity = 0.15F;
++#endif
+         const float target_velocity = std::clamp(action.velocity_steps / units_per_rad,
+-            -ruka3::kCalibrationMaxVelocityRadS, ruka3::kCalibrationMaxVelocityRadS);
+-        // A stopped TMC velocity target brakes the rotor. Keep velocity feedback
+-        // active at zero too; zero torque would coast through settle/rock points.
+-        constexpr auto& tuning = ruka3::joint_profile(RUKA3_JOINT_INDEX).command;
+-        const float velocity = calibration_board_velocity();
+-        const float current = std::clamp(
+-            tuning.calibration_velocity_gain_a * (target_velocity - velocity),
+-            -tuning.calibration_current_limit_a, tuning.calibration_current_limit_a);
++            -max_velocity, max_velocity);
++        constexpr auto& profile = ruka3::joint_profile(RUKA3_JOINT_INDEX);
++        constexpr auto& tuning = profile.command;
+         const float dt = std::min<std::uint32_t>(now - current_updated_at, 20U) * 0.001F;
++        float current;
++        bool immediate_braking;
++#ifdef RUKA3_NOGA
++        if (position_control) {
++            const auto cpr = static_cast<std::int32_t>(profile.observer.output_encoder_cpr);
++            auto delta = static_cast<std::int32_t>(raw) - previous_output_raw;
++            if (delta > cpr / 2) delta -= cpr;
++            else if (delta < -cpr / 2) delta += cpr;
++            previous_output_raw = raw;
++            output_ticks += delta;
++            const float position = output_ticks * (6.28318530718F / cpr) *
++                profile.output_encoder_sign * profile.position_direction;
++            const bool moving = action.velocity_steps != 0;
++            // Capture a hold point at each stop; discard trajectory lead at A/B.
++            if (!moving && position_was_moving) position_reference = position;
++            position_was_moving = moving;
++            position_reference += target_velocity * dt;
++            const float max_lead = tuning.calibration_current_limit_a / position_kp_a_per_rad;
++            position_reference = std::clamp(position_reference, position - max_lead, position + max_lead);
++            current = position_kp_a_per_rad * (position_reference - position);
++            // All torque buildup, including sign changes, obeys the slew limit.
++            immediate_braking = false;
++        } else
++#endif
++        {
++            const float velocity = calibration_board_velocity();
++            current = tuning.calibration_velocity_gain_a * (target_velocity - velocity);
++            immediate_braking = current * velocity < 0.0F;
++        }
++        current = std::clamp(current, -tuning.calibration_current_limit_a,
++                             tuning.calibration_current_limit_a);
+         const float step = ruka3::kCalibrationCurrentSlewAS * dt;
+-        // Slew only the buildup of motoring torque. Cutting torque and braking
+-        // must react immediately when a stuck rotor breaks free.
+-        if (current * velocity < 0.0F ||
++        // Cut torque immediately; limit all buildup in position mode.
++        // The legacy velocity controller retains its immediate-braking policy.
++        if (immediate_braking ||
+             (current * commanded_current >= 0.0F && std::fabs(current) <= std::fabs(commanded_current))) {
+             commanded_current = current;
+         } else {
+diff --git a/App/robot_config.h b/App/robot_config.h
+index cc71f71..d76c196 100644
+--- a/App/robot_config.h
++++ b/App/robot_config.h
+@@ -295,7 +295,26 @@ constexpr bool joint_profiles_are_valid() {
+ 
+ static_assert(joint_profiles_are_valid());
+ 
++#ifdef RUKA3_NOGA
++// Separate bench identity; do not reuse the measured zero/backlash of arm J6.
++inline constexpr JointProfile kNogaProfile = [] {
++    auto profile = kJointProfiles[5];
++    profile.node_id = 109;
++    profile.output_encoder_zero = 0;
++    profile.observer.expected_backlash_rad = 0.0F;
++    profile.motor.current_limit = 2.0F;
++    profile.motor.stall_current = 2.0F;
++    profile.motor.nominal_current = 2.0F;
++    profile.command.default_integral_current_limit_a = 2.0F;
++    profile.command.calibration_current_limit_a = 2.0F;
++    return profile;
++}();
++static_assert(RUKA3_JOINT_INDEX == 6, "Noga uses the G431 J6 hardware layout");
++#endif
+ constexpr const JointProfile& joint_profile(const std::uint8_t index) {
++#ifdef RUKA3_NOGA
++    if (index == 6U) return kNogaProfile;
++#endif
+     return kJointProfiles[index - 1U];
+ }
+ 
+diff --git a/Boards/g431/App/app.cpp b/Boards/g431/App/app.cpp
+index 5c30eea..bd1c06e 100755
+--- a/Boards/g431/App/app.cpp
++++ b/Boards/g431/App/app.cpp
+@@ -526,7 +526,13 @@ void app() {
+ 
+     setup_cordic();
+     create_motor();
++#ifdef RUKA3_NOGA
++    HAL_IMPORTANT(motor->set_bridge_outputs_enabled(false))
++    HAL_IMPORTANT(motor_gate_driver.wake())
++    HAL_IMPORTANT(motor_gate_driver.clear_faults())
++#else
+     motor->start();
++#endif
+     apply_calibration();
+     motor->set_foc_point(FOCTarget{0});
+     // Start with the gate driver awake but PWM outputs disabled.  Entering
+diff --git a/Boards/g431/App/state_manager.hpp b/Boards/g431/App/state_manager.hpp
+index 028ab79..68c7a9e 100644
+--- a/Boards/g431/App/state_manager.hpp
++++ b/Boards/g431/App/state_manager.hpp
+@@ -9,8 +9,15 @@
+ // longer read or written, but calibration stays at its commissioned address
+ // so existing J5/J6 calibration records remain valid.
+ constexpr size_t LEGACY_CONFIG_RESERVED_SIZE = 74;
++#ifdef RUKA3_NOGA
++// Preserve the existing standalone VBDrive EEPROM layout for rollback.
++constexpr size_t CALIBRATION_PLACEMENT = 0x0100;
++constexpr size_t IND_SENSOR_STATE_PLACEMENT = 0x2200;
++static_assert(sizeof(CalibrationData) == 8204);
++#else
+ constexpr size_t CALIBRATION_PLACEMENT = LEGACY_CONFIG_RESERVED_SIZE + 1;
+ constexpr size_t IND_SENSOR_STATE_PLACEMENT = CALIBRATION_PLACEMENT + sizeof(CalibrationData) + 1;
++#endif
+ 
+ // The retired VBDrive configuration area is deliberately reused only below
+ // byte 64.  Bytes [64, 74] remain reserved, and the commissioned FOC record
+diff --git a/Boards/g431/CMakeLists.txt b/Boards/g431/CMakeLists.txt
+index 036e51a..5c097fc 100644
+--- a/Boards/g431/CMakeLists.txt
++++ b/Boards/g431/CMakeLists.txt
+@@ -44,7 +44,9 @@ execute_process(
+     OUTPUT_STRIP_TRAILING_WHITESPACE
+     COMMAND_ERROR_IS_FATAL ANY
+ )
+-set(VBDRIVE_FIRMWARE_REV "${VBDRIVE_UPSTREAM_REVISION}")
++if(NOT RUKA3_NOGA)
++    set(VBDRIVE_FIRMWARE_REV "${VBDRIVE_UPSTREAM_REVISION}")
++endif()
+ string(LENGTH "${VBDRIVE_FIRMWARE_REV}" VBDRIVE_FIRMWARE_REV_LENGTH)
+ if(NOT VBDRIVE_FIRMWARE_REV_LENGTH EQUAL 16 OR VBDRIVE_FIRMWARE_REV MATCHES "[^0-9a-fA-F]")
+     message(FATAL_ERROR "Invalid VBDrive git revision: ${VBDRIVE_FIRMWARE_REV}")
+@@ -165,6 +167,7 @@ add_compile_options(
+ 
+ target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC
+     RUKA3_JOINT_INDEX=${RUKA3_JOINT_INDEX}
++    $<$<BOOL:${RUKA3_NOGA}>:RUKA3_NOGA=1>
+     $<$<BOOL:${RUKA3_BOOTSTRAP}>:RUKA3_BOOTSTRAP=1>
+     $<$<CONFIG:RelWithDebInfo>: -DMONITOR -DFOC_PROFILE>
+     $<$<CONFIG:Debug>: -DMONITOR -DDEBUG -DFOC_PROFILE>
+diff --git a/Boards/g431/Drivers/libvoltbro/voltbro/motors/bldc/foc/foc.hpp b/Boards/g431/Drivers/libvoltbro/voltbro/motors/bldc/foc/foc.hpp
+index c8969ac..450091c 100644
+--- a/Boards/g431/Drivers/libvoltbro/voltbro/motors/bldc/foc/foc.hpp
++++ b/Boards/g431/Drivers/libvoltbro/voltbro/motors/bldc/foc/foc.hpp
+@@ -21,7 +21,12 @@ using __non_const_calib_array_t = std::array<int, CALIBRATION_BUFF_SIZE>;
+ using calibration_array_t = const __non_const_calib_array_t;
+ 
+ struct __attribute__((packed)) CalibrationData {
++#ifdef RUKA3_NOGA
++    // Standalone format: same packed fields and raw14 >> 3 LUT addressing.
++    static constexpr uint32_t TYPE_ID = 0x89ABCDF0;
++#else
+     static constexpr uint32_t TYPE_ID = 0x89ABCDEF;
++#endif
+     bool was_calibrated;
+     bool is_encoder_inverted;
+     uint16_t ppair_counter;
+diff --git a/Boards/g431/Drivers/libvoltbro/voltbro/motors/bldc/vbdrive/vbdrive.hpp b/Boards/g431/Drivers/libvoltbro/voltbro/motors/bldc/vbdrive/vbdrive.hpp
+index eb4c824..bff36dc 100644
+--- a/Boards/g431/Drivers/libvoltbro/voltbro/motors/bldc/vbdrive/vbdrive.hpp
++++ b/Boards/g431/Drivers/libvoltbro/voltbro/motors/bldc/vbdrive/vbdrive.hpp
+@@ -418,7 +418,7 @@ class VBDrive final: public FOC {
+         HAL_StatusTypeDef stop() override {
+             _is_on = false;
+             bootstrap_charge_deadline_ms = 0;
+-            __HAL_TIM_MOE_DISABLE(htim);
++            __HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(htim);
+ 
+             HAL_StatusTypeDef result = gate_driver.request_standby();
+             if (result != HAL_OK) {
+@@ -434,7 +434,7 @@ class VBDrive final: public FOC {
+             if (!enabled) {
+                 _is_on = false;
+                 bootstrap_charge_deadline_ms = 0;
+-                __HAL_TIM_MOE_DISABLE(htim);
++                __HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(htim);
+                 return HAL_OK;
+             }
+ 
+@@ -465,7 +465,7 @@ class VBDrive final: public FOC {
+ 
+             result = gate_driver.clear_faults();
+             if (result != HAL_OK) {
+-                __HAL_TIM_MOE_DISABLE(htim);
++                __HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(htim);
+                 bootstrap_charge_deadline_ms = 0;
+                 return result;
+             }
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 37c495c..93bf985 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,5 +1,6 @@
+ cmake_minimum_required(VERSION 3.22)
+ 
++option(RUKA3_NOGA "Build the isolated G431 knee bench profile" OFF)
+ set(RUKA3_BOARD "g431" CACHE STRING "Target board: g431 or g474")
+ set_property(CACHE RUKA3_BOARD PROPERTY STRINGS g431 g474)
+ set(RUKA3_JOINT_INDEX "6" CACHE STRING "Robot joint index (1..6)")

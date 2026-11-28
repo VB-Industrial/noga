@@ -177,3 +177,21 @@ I2C адреса и SPI режимы не настраивать. После в�
 Сравнить p50/p95/p99/max и задержку CSV. Результаты x86 не являются результатами
 Pi. Обычный Python/Linux не даёт hard realtime. Watchdog библиотеки проверяется
 при update/команде; зависший процесс им не защищён.
+
+## Yakut в обычном shell пользователя pi
+
+На ноге `~/.local/bin/yakut` ссылается на `~/noga/deploy/yakut`.
+Обёртка подключает venv и сгенерированные DSDL из `.upstream/types`, задаёт
+SocketCAN `can0`, MTU 64 и отдельный локальный node ID 120. Переменные
+`UAVCAN__*`, явно заданные пользователем, имеют приоритет.
+
+```bash
+yakut reg 109 fw_rev
+yakut reg 109 arm
+yakut sub -N 1 1001:voltbro.foc.state_simple.1.0
+yakut monitor
+```
+
+Команда доступна после входа в login shell. В уже открытом терминале при
+необходимости выполните `export PATH="$HOME/.local/bin:$PATH"`.
+Локальный node ID 120 нельзя одновременно использовать во втором процессе.

@@ -112,3 +112,13 @@ Heartbeat health=2 / mode=2: мотор остаётся не сконфигур
 к движению. PWM после запуска проверен по SWD: MOE=0.
 Артефакты: runs/swd-vbdrive-20261127/post-flash-{passive,diagnose}.json
 и post-flash-can-status.txt. Предыдущие разделы описывают историю диагностики.
+
+## Подготовленная поддержка калибровки по CAN
+
+Новая сборка, установленная 2026-11-28, описана в [calibration-can.md](calibration-can.md).
+Она добавляет CAN-запуск общей с UART процедуры и чтение признака сохранённой
+калибровки из EEPROM без движения. Исторический `manifest.json` выше продолжает
+описывать фактически прошитый образ; новый образ имеет отдельный manifest.
+
+Переход на RUKA3 для ноги: [профиль и проверка](ruka3-noga.md),
+[manifest](ruka3-noga.manifest.json), [patch](ruka3-noga.patch).

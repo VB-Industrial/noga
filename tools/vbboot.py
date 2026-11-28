@@ -72,24 +72,56 @@ def prepare(args):
     }
 
 
+async def confirm_disabled(session, allow_uninitialized=False):
+    try:
+        await session.disable()
+        return True
+    except DeviceError as exc:
+        if not allow_uninitialized or str(exc) != "Register unavailable: is_on":
+            raise
+    # In this reviewed firmware, is_on is unavailable only when get_motor()==nullptr.
+    # Keep this exception explicit, and never turn it into a PWM-OFF claim.
+    await asyncio.sleep(1.1)
+    heartbeat = session.heartbeat
+    if not heartbeat.fresh(time.monotonic(), 2.5) or heartbeat.value["mode"] != 2:
+        raise DeviceError("Uninitialized-drive update requires a fresh MAINTENANCE heartbeat")
+    return None
+
+
 async def execute(args, plan):
-    session = VBDriveSession(args.channel, args.local_node_id, args.node_id)
+    session = VBDriveSession(args.channel, args.local_node_id, args.node_id, timeout_s=2)
     try:
         await session.open()
         identity = await session.identify()
         revision = await session.read_register("firmware_rev")
         if revision != args.firmware_before:
             raise DeviceError(f"Firmware mismatch: expected {args.firmware_before}, got {revision}")
-        await session.read_register("vbdrive_model")
-        await session.disable()  # stop policy is disable/coast; repeated readback confirms OFF
+        if await session.read_register("device") != "vbdrive":
+            raise DeviceError("Target is not a VBDrive")
+        allow_uninitialized = getattr(args, "allow_uninitialized", False)
+        before_disabled = await confirm_disabled(session, allow_uninitialized)
         try:
             await session.request_bootloader()
         except CommunicationTimeout:
             pass  # Boot may reset before the register response is transmitted.
         session.close()
-        result = await asyncio.to_thread(
-            subprocess.run, plan["command"], check=True, capture_output=True, text=True, timeout=120
-        )
+        try:
+            result = await asyncio.to_thread(
+                subprocess.run,
+                plan["command"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except subprocess.CalledProcessError as exc:
+            print(
+                json.dumps(
+                    {"result": "uploader_failed", "stdout": exc.stdout, "stderr": exc.stderr}
+                ),
+                flush=True,
+            )
+            raise
         if "flash_complete" not in result.stdout:
             raise DeviceError("Upstream uploader did not report flash_complete")
         await session.open()
@@ -105,17 +137,22 @@ async def execute(args, plan):
         if after["unique_id"] != identity["unique_id"]:
             raise DeviceError("Device identity changed after flashing")
         # Application may auto-enable at startup: isolate hardware beforehand.
-        await session.disable()
+        after_disabled = await confirm_disabled(session, allow_uninitialized)
         revision = await session.read_register("firmware_rev")
         if revision != args.firmware_after:
             raise DeviceError(f"New firmware not verified: {revision}")
+        expected_registers = {}
+        for register in getattr(args, "expect_register", []):
+            expected_registers[register] = await session.read_register(register)
         print(
             json.dumps(
                 {
                     **plan,
                     "result": "verified",
                     "firmware_rev": revision,
-                    "drive_disabled": True,
+                    "drive_disabled_before": before_disabled,
+                    "drive_disabled": after_disabled,
+                    "expected_registers": expected_registers,
                     "uploader_output": result.stdout,
                 },
                 indent=2,
@@ -145,6 +182,17 @@ def main(argv=None):
     p.add_argument("--brs", action="store_true")
     p.add_argument("--execute", action="store_true")
     p.add_argument("--mechanically-unloaded", action="store_true")
+    p.add_argument(
+        "--allow-uninitialized",
+        action="store_true",
+        help="Permit unavailable is_on only with a fresh MAINTENANCE heartbeat",
+    )
+    p.add_argument(
+        "--expect-register",
+        action="append",
+        default=[],
+        help="Require this register after flashing (repeatable)",
+    )
     args = p.parse_args(argv)
     if args.execute and not args.mechanically_unloaded:
         p.error("--execute requires --mechanically-unloaded after physically unloading the stand")
