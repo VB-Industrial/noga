@@ -76,7 +76,7 @@ class Config:
             motor={"backend": "ruka3"},
             imu=config.imu,
             safety=SafetyConfig(min_position=-6.28318530718, max_position=6.28318530718,
-                                max_velocity=2.0, max_current=2.0),
+                                max_velocity=12.0, max_current=2.0),
         )
 
     @classmethod
